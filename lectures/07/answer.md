@@ -74,11 +74,19 @@
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎 / 実装 / 発展1 / 発展2
-- やったこと：
+- どこまで進んだか：基礎
+- やったこと：演習で作ったアプリ（変更なし）に、同じ会話で2問（「日本の首都はどこですか？一文で答えてください。」→「その都市の人口はおよそ何人ですか？一文で答えてください。」）を送り、Lambda のログ、`curl`、`terraform state list` で動作・公開範囲・構成を確かめた。月額は Bedrock・Lambda・API Gateway の単価を AWS Price List API（`aws pricing get-products`、us-east-1）で調べて積み上げた
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
-- AI ツールを使った箇所と、自分で確かめた範囲：
-- 気づき・疑問：
+  - 動作：2026-11-30T17:49:52Z と 17:52:40Z の2回とも `Using model: us.amazon.nova-lite-v1:0`。1問目は入力 14・出力 8 トークン、Billed Duration 5,877 ms（Init 376 ms を含む初回。自分のアカウントの Bedrock が `ThrottlingException` で、共有のロールへ切り替えた分も入る）。2問目は前の会話も入力に入るので入力 45・出力 15 トークンに増え、Billed Duration 453 ms。メモリは 128 MB 中 92 MB 使用
+  - 公開範囲：画面（CloudFront の URL）は誰でも開けるが、使えるのは `allowed_emails` に書いた1アドレスのユーザーだけ。画面に Create Account のタブはなく、サインアップはできない（Cognito のユーザーは Terraform の `aws_cognito_user` で作る）。API はログインせずに呼ぶと `HTTP/1.1 401 Unauthorized` で、API Gateway の Cognito オーソライザーが止めるので Lambda も呼ばれない。ログインしないと質問も回答も得られない。S3 の画面ファイルはパブリックアクセスブロックで直接は読めず、CloudFront（OAC）経由だけで配信される
+  - 構成（`terraform state list`）：画面の配信＝`aws_cloudfront_distribution.website`・`aws_cloudfront_origin_access_control.website`／画面ファイルの保存＝`aws_s3_bucket.website` と `aws_s3_object.frontend[...]`・`index_html`・`config_js`（公開設定は `aws_s3_bucket_public_access_block`・`aws_s3_bucket_policy`）／認証＝`aws_cognito_user_pool.chatbot`・`aws_cognito_user_pool_client.chatbot`・`aws_cognito_user.allowed[0]`／API の入口＝`aws_api_gateway_rest_api.chatbot`・`aws_api_gateway_authorizer.cognito`・`aws_api_gateway_method.chat_post`・`aws_api_gateway_stage.prod` ほか／アプリの処理＝`aws_lambda_function.chat`・`aws_lambda_permission.api_gateway`／回答の生成（呼び出す権限）＝`aws_iam_role.chat_lambda`・`aws_iam_role_policy.chat_lambda_bedrock`／ログ＝`aws_cloudwatch_log_group.chat_lambda`。リソースは36個
+  - 月額試算（無料利用枠を引く前）：前提は 利用者 100 人 × 1 日 10 回 × 20 日 = 20,000 回／月、1回あたり 2問目の実測（入力 45・出力 15 トークン、Billed Duration 453 ms、128 MB）。単価（us-east-1）は Nova Lite 入力 $0.00006／1K トークン・出力 $0.00024／1K トークン、Lambda $0.0000166667／GB-秒・$0.0000002／リクエスト、API Gateway（REST）$0.0000035／リクエスト
+    - 推論：20,000 ×（45 × 0.00006 ＋ 15 × 0.00024）÷ 1,000 ＝ 20,000 × $0.0000063 ＝ **約 $0.13**
+    - Lambda：20,000 × 0.125 GB × 0.453 秒 ＝ 1,132.5 GB-秒 → $0.019、リクエスト $0.004
+    - API Gateway：20,000 × $0.0000035 ＝ $0.07
+    - 合計 約 $0.22／月（CloudFront・S3・CloudWatch Logs は含めていない。どれも転送量・保存量に応じた料金で、この規模では小さい見込み）。会話が長くなると前の会話がすべて入力に入るので、入力トークンは往復の回数に比例して増える。1問目だけの実測（14・8 トークン）で計算すると推論は約 $0.06
+- AI ツールを使った箇所と、自分で確かめた範囲：AI エージェント（Claude Code）がコマンドの実行と記録を行った。plan が作成だけであること、Lambda の権限、401 の応答、ログのトークン数と実行時間、単価は、それぞれのコマンドの出力と Price List API の値で確かめた
+- 気づき・疑問：この規模だと推論より API Gateway や Lambda の固定的な料金のほうが目立つ。Lambda は初回だけ 5.9 秒かかっており、試算を初回の値で行うと Lambda の料金が約13倍に見積もられるので、ウォームな呼び出しの値を使った
 
 ### 実装 の記録
 
